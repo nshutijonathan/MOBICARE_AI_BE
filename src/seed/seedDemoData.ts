@@ -14,6 +14,7 @@ import {
   AIConversationModel,
   AIMessageModel,
   AppointmentModel,
+  DeliveryZoneModel,
   FacilityInsuranceModel,
   FacilityModel,
   FacilityServiceModel,
@@ -22,6 +23,7 @@ import {
   MedicineRequestModel,
   PharmacyInventoryModel,
   PharmacyModel,
+  RiderModel,
   ServiceModel,
   UserInsuranceModel,
   UserModel,
@@ -494,6 +496,8 @@ async function seed() {
       packSize: '20 tablets',
       manufacturer: 'Demo Pharma Ltd',
       prescriptionRequired: false,
+      pickupOnly: false,
+      category: 'Pain relief',
       description: 'Common over-the-counter analgesic and antipyretic (fictional demo catalog item).',
       isDemo: true,
     },
@@ -505,6 +509,8 @@ async function seed() {
       packSize: '15 capsules',
       manufacturer: 'Demo Pharma Ltd',
       prescriptionRequired: true,
+      pickupOnly: false,
+      category: 'Antibiotics',
       description: 'Prescription-only antibiotic. Valid prescription verification required before dispensing.',
       isDemo: true,
     },
@@ -516,6 +522,8 @@ async function seed() {
       packSize: '20 tablets',
       manufacturer: 'Kigali Demo Generics',
       prescriptionRequired: false,
+      pickupOnly: false,
+      category: 'Pain relief',
       description: 'Over-the-counter anti-inflammatory tablet (fictional demo catalog item).',
       isDemo: true,
     },
@@ -527,6 +535,8 @@ async function seed() {
       packSize: '30 tablets',
       manufacturer: 'East Africa Demo Meds',
       prescriptionRequired: true,
+      pickupOnly: false,
+      category: 'Diabetes',
       description: 'Prescription-only medicine requiring valid clinician prescription.',
       isDemo: true,
     },
@@ -538,6 +548,8 @@ async function seed() {
       packSize: '10 tablets',
       manufacturer: 'Demo Pharma Ltd',
       prescriptionRequired: false,
+      pickupOnly: false,
+      category: 'Allergy',
       description: 'Over-the-counter antihistamine (fictional demo catalog item).',
       isDemo: true,
     },
@@ -549,12 +561,27 @@ async function seed() {
       packSize: '14 capsules',
       manufacturer: 'Kigali Demo Generics',
       prescriptionRequired: true,
+      pickupOnly: false,
+      category: 'Stomach',
       description: 'Prescription acid-reflux medication (fictional demo catalog item).',
+      isDemo: true,
+    },
+    {
+      medicineName: 'Cold-chain Insulin Vial (Demo)',
+      activeIngredient: 'Insulin (fictional demo item)',
+      strength: '100 units/ml',
+      dosageForm: 'Vial',
+      packSize: '1 vial',
+      manufacturer: 'Demo Cold Chain Ltd',
+      prescriptionRequired: true,
+      pickupOnly: true,
+      category: 'Cold chain',
+      description: 'Fictional cold-chain item. Pickup only, because it is not sent by delivery.',
       isDemo: true,
     },
   ]);
 
-  const [paracetamol, amoxicillin, ibuprofen, metformin, cetirizine, omeprazole] = medicines;
+  const [paracetamol, amoxicillin, ibuprofen, metformin, cetirizine, omeprazole, insulin] = medicines;
 
   await PharmacyInventoryModel.insertMany([
     { pharmacyId: greenLeafPharmacy._id, medicineId: paracetamol._id, price: 1500, stockStatus: 'in_stock', quantity: 40, packDetails: 'Box of 20 tablets (Demo)', isDemo: true },
@@ -569,12 +596,18 @@ async function seed() {
     { pharmacyId: amahoroPharmacy._id, medicineId: ibuprofen._id, price: 2000, stockStatus: 'in_stock', quantity: 22, packDetails: 'Box of 20 tablets (Demo)', isDemo: true },
     { pharmacyId: amahoroPharmacy._id, medicineId: metformin._id, price: 5200, stockStatus: 'in_stock', quantity: 15, packDetails: 'Pack of 30 tablets (Demo)', isDemo: true },
     { pharmacyId: amahoroPharmacy._id, medicineId: cetirizine._id, price: 1800, stockStatus: 'out_of_stock', quantity: 0, packDetails: 'Pack of 10 tablets (Demo)', isDemo: true },
+    { pharmacyId: greenLeafPharmacy._id, medicineId: insulin._id, price: 12500, stockStatus: 'in_stock', quantity: 6, packDetails: '1 vial (Demo, pickup only)', isDemo: true },
+  ]);
+
+  await DeliveryZoneModel.insertMany([
+    { pharmacyId: greenLeafPharmacy._id, maxDistanceKm: 3, fee: 1500, currency: 'RWF', isDemo: true },
+    { pharmacyId: greenLeafPharmacy._id, maxDistanceKm: 8, fee: 2500, currency: 'RWF', isDemo: true },
   ]);
 
   // 7. Demo User Accounts (all roles from Part 5)
   const passwordHash = await bcrypt.hash('Password123!', 10);
 
-  const [demoPatient] = await UserModel.insertMany([
+  const users = await UserModel.insertMany([
     {
       fullName: 'Aline Uwimana (Demo Patient)',
       email: 'patient@demo.mobicare.rw',
@@ -613,7 +646,27 @@ async function seed() {
       role: 'admin',
       isEmailVerified: true,
     },
+    {
+      fullName: 'Eric Habimana (Demo Rider)',
+      email: 'rider@demo.mobicare.rw',
+      passwordHash,
+      phone: '+250 788 000 305',
+      role: 'rider',
+      isEmailVerified: true,
+    },
   ]);
+
+  const demoPatient = users[0];
+  const demoRider = users[4];
+
+  await RiderModel.create({
+    userId: demoRider._id,
+    pharmacyId: greenLeafPharmacy._id,
+    name: 'Eric',
+    phone: '+250 788 000 305',
+    active: true,
+    isDemo: true,
+  });
 
   // Save demo patient's primary insurance preference
   await UserInsuranceModel.create({
@@ -624,11 +677,64 @@ async function seed() {
     verificationStatus: 'demo',
   });
 
+  const demoDay = (offset: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() + offset);
+    return date.toISOString().slice(0, 10);
+  };
+
+  await AppointmentModel.insertMany([
+    {
+      userId: demoPatient._id,
+      facilityId: horizonHospital._id,
+      serviceId: sid('general-consultation'),
+      insuranceProviderId: pid('RSSB'),
+      preferredDate: demoDay(2),
+      preferredTime: '09:30',
+      contactPhone: '+250 788 000 301',
+      notes: 'Fictional demo request. Not a real booking.',
+      requestStatus: 'pending',
+    },
+    {
+      userId: demoPatient._id,
+      facilityId: horizonHospital._id,
+      serviceId: sid('chest-x-ray'),
+      insuranceProviderId: pid('RSSB'),
+      preferredDate: demoDay(4),
+      preferredTime: '14:00',
+      contactPhone: '+250 788 000 301',
+      notes: 'Fictional demo request for imaging. Not a real booking.',
+      requestStatus: 'pending',
+    },
+    {
+      userId: demoPatient._id,
+      facilityId: horizonHospital._id,
+      serviceId: sid('complete-blood-count'),
+      preferredDate: demoDay(-3),
+      preferredTime: '08:15',
+      contactPhone: '+250 788 000 301',
+      notes: 'Fictional demo request already marked confirmed.',
+      requestStatus: 'confirmed',
+      facilityResponseNote: 'Demo confirmation. This is not a real appointment.',
+    },
+    {
+      userId: demoPatient._id,
+      facilityId: nyarugengeHospital._id,
+      serviceId: sid('general-consultation'),
+      preferredDate: demoDay(1),
+      preferredTime: '11:00',
+      contactPhone: '+250 788 000 301',
+      notes: 'Fictional demo request at a second hospital, so the admin board is not limited to one facility.',
+      requestStatus: 'pending',
+    },
+  ]);
+
   console.log('[seed] Successfully seeded MobiCare AI fictional demonstration data!');
   console.log('[seed] Demo credentials (password: Password123!):');
   console.log('       - Patient:        patient@demo.mobicare.rw');
   console.log('       - Facility Admin: facility@demo.mobicare.rw');
   console.log('       - Pharmacy Admin: pharmacy@demo.mobicare.rw');
+  console.log('       - Rider:          rider@demo.mobicare.rw');
   console.log('       - Platform Admin: admin@demo.mobicare.rw');
 
   await disconnectDatabase();

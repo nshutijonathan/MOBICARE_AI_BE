@@ -1,9 +1,11 @@
 import { createApp } from './app';
 import { connectDatabase, disconnectDatabase } from './config/db';
 import { env } from './config/env';
+import { contentTranslationService } from './services/contentTranslation.service';
 
 async function bootstrap() {
   await connectDatabase();
+  await contentTranslationService.ensureSeed();
 
   const app = createApp();
   const server = app.listen(env.PORT, () => {

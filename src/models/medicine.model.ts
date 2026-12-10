@@ -8,6 +8,8 @@ export interface IMedicine extends Document {
   packSize?: string;
   manufacturer?: string;
   prescriptionRequired: boolean;
+  pickupOnly: boolean;
+  category?: string;
   description?: string;
   isDemo: boolean;
   createdAt: Date;
@@ -23,6 +25,8 @@ const medicineSchema = new Schema<IMedicine>(
     packSize: { type: String, trim: true },
     manufacturer: { type: String, trim: true },
     prescriptionRequired: { type: Boolean, default: false, index: true },
+    pickupOnly: { type: Boolean, default: false },
+    category: { type: String, trim: true, index: true },
     description: { type: String, trim: true },
     isDemo: { type: Boolean, default: true },
   },

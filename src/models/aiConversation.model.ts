@@ -7,6 +7,7 @@ export type NavigatorIntent =
   | 'understand_report'
   | 'book_appointment'
   | 'general_info'
+  | 'treatment_advice'
   | 'urgent_symptoms';
 
 export interface INavigatorContext {

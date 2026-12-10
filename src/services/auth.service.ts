@@ -18,6 +18,10 @@ export interface RegisterInput {
     district?: string;
     address?: string;
   };
+  privacyConsent?: {
+    medicalReportProcessing?: boolean;
+    saveVoiceTranscripts?: boolean;
+  };
 }
 
 export interface LoginInput {
@@ -73,6 +77,11 @@ export const authService = {
       role: 'patient',
       preferredLanguage: input.preferredLanguage ?? 'en',
       location: input.location ?? { city: 'Kigali' },
+      privacyConsent: {
+        medicalReportProcessing: Boolean(input.privacyConsent?.medicalReportProcessing),
+        saveVoiceTranscripts: Boolean(input.privacyConsent?.saveVoiceTranscripts),
+        consentUpdatedAt: input.privacyConsent ? new Date() : undefined,
+      },
     });
 
     const token = signToken(user);

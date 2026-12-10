@@ -23,6 +23,7 @@ export const medicineRepo = {
         { medicineName: regex },
         { activeIngredient: regex },
         { description: regex },
+        { category: regex },
       ];
     }
     return MedicineModel.find(filter).sort({ medicineName: 1 });

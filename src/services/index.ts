@@ -4,6 +4,7 @@ export * from './user.service';
 export * from './facility.service';
 export * from './insurance.service';
 export * from './pharmacy.service';
+export * from './order.service';
 export * from './appointment.service';
 export * from './llm.service';
 export * from './aiNavigator.service';

@@ -29,7 +29,8 @@ const updateProfileSchema = z.object({
     .optional(),
   privacyConsent: z
     .object({
-      medicalReportProcessing: z.boolean(),
+      medicalReportProcessing: z.boolean().optional(),
+      saveVoiceTranscripts: z.boolean().optional(),
     })
     .optional(),
 });

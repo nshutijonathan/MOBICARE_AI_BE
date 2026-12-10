@@ -1,4 +1,4 @@
-export type UserRole = 'patient' | 'facility_admin' | 'pharmacy_admin' | 'admin';
+export type UserRole = 'patient' | 'facility_admin' | 'pharmacy_admin' | 'rider' | 'admin';
 
 export type VerificationStatus = 'verified' | 'pending' | 'unverified' | 'demo';
 

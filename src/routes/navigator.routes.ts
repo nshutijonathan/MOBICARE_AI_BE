@@ -12,6 +12,9 @@ const chatBodySchema = z.object({
   message: z.string().min(1).max(2000),
   conversationId: z.string().optional(),
   sessionToken: z.string().optional(),
+  language: z.enum(['en', 'fr', 'rw']).optional(),
+  origin: z.enum(['text', 'voice']).optional(),
+  saveTranscript: z.boolean().optional(),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
 });

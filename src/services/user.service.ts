@@ -25,7 +25,8 @@ export interface UpdateProfileInput {
     coordinates?: { lat: number; lng: number };
   };
   privacyConsent?: {
-    medicalReportProcessing: boolean;
+    medicalReportProcessing?: boolean;
+    saveVoiceTranscripts?: boolean;
   };
 }
 
@@ -49,10 +50,13 @@ export const userService = {
     if (input.preferredLanguage !== undefined) update.preferredLanguage = input.preferredLanguage;
     if (input.location !== undefined) update.location = input.location;
     if (input.privacyConsent !== undefined) {
-      update.privacyConsent = {
-        medicalReportProcessing: input.privacyConsent.medicalReportProcessing,
-        consentUpdatedAt: new Date(),
-      };
+      if (input.privacyConsent.medicalReportProcessing !== undefined) {
+        update['privacyConsent.medicalReportProcessing'] = input.privacyConsent.medicalReportProcessing;
+      }
+      if (input.privacyConsent.saveVoiceTranscripts !== undefined) {
+        update['privacyConsent.saveVoiceTranscripts'] = input.privacyConsent.saveVoiceTranscripts;
+      }
+      update['privacyConsent.consentUpdatedAt'] = new Date();
     }
 
     const updated = await userRepo.updateById(userId, { $set: update });

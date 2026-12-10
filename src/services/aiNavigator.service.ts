@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { isEmergencyText, matchesIntent } from '../config/intentKeywords';
 import { Types } from 'mongoose';
 import { INavigatorContext, NavigatorIntent } from '../models';
 import { aiConversationRepo, insuranceRepo, userRepo } from '../repos';
@@ -15,10 +16,93 @@ export interface NavigatorChatInput {
   sessionToken?: string;
   lat?: number;
   lng?: number;
+  language?: 'en' | 'fr' | 'rw';
+  origin?: 'text' | 'voice';
+  saveTranscript?: boolean;
 }
 
 const EMERGENCY_RESPONSE =
   'It sounds like you may be describing urgent or potentially serious symptoms. MobiCare AI cannot diagnose conditions or act as an emergency service. Please seek immediate in-person medical care at the nearest hospital emergency department or contact official local emergency medical services right away.';
+
+function replyBundle(
+  intent: NavigatorIntent,
+  context: INavigatorContext,
+  results: Record<string, unknown>,
+  message: string
+) {
+  const facilities = (results.facilities as Array<{ _id: unknown; facilityName?: string }> | undefined) || [];
+  const medicines = (results.medicines as Array<{ medicine?: { medicineName?: string; _id?: unknown }; pharmacyListings?: unknown[] }> | undefined) || [];
+  const matches = (results.matches as unknown[] | undefined) || [];
+  if (intent === 'understand_report') {
+    return { replyKey: 'assistant:replies.report', spokenKey: 'assistant:spoken.report' };
+  }
+  if (intent === 'treatment_advice') {
+    return { replyKey: 'assistant:replies.treatment', spokenKey: 'assistant:spoken.treatment' };
+  }
+  if (intent === 'find_medicine') {
+    if (!context.medicineQuery) return { replyKey: 'assistant:replies.medicineAsk', spokenKey: 'assistant:spoken.general' };
+    if (!medicines.length) {
+      return { replyKey: 'assistant:replies.medicineMissing', replyParams: { query: context.medicineQuery }, spokenKey: 'assistant:spoken.none' };
+    }
+    const listings = medicines.reduce((sum, item) => sum + (item.pharmacyListings?.length || 0), 0);
+    const first = medicines[0];
+    const pharmacy = (first.pharmacyListings?.[0] || {}) as { pharmacyName?: string; pharmacyId?: string };
+    const confirmation = matchesIntent(message, 'order') || matchesIntent(message, 'delivery')
+      ? {
+          tool: 'start_medicine_order',
+          payload: {
+            medicineId: first.medicine?._id,
+            medicine: first.medicine?.medicineName,
+            pharmacyId: pharmacy.pharmacyId,
+            pharmacy: pharmacy.pharmacyName || 'the pharmacy',
+            method: matchesIntent(message, 'delivery') ? 'delivery' : 'pickup',
+          },
+        }
+      : undefined;
+    return {
+      replyKey: 'assistant:replies.medicineFound',
+      replyParams: { count: medicines.length, listings, query: context.medicineQuery },
+      spokenKey: 'assistant:spoken.medicines',
+      spokenParams: { name: first.medicine?.medicineName || context.medicineQuery, count: listings },
+      confirmation,
+    };
+  }
+  if (intent === 'check_insurance') {
+    if (!context.insuranceProvider) return { replyKey: 'assistant:replies.insuranceAsk', spokenKey: 'assistant:spoken.general' };
+    if (!matches.length && !facilities.length) {
+      return { replyKey: 'assistant:replies.insuranceNone', replyParams: { provider: context.insuranceProvider }, spokenKey: 'assistant:spoken.none' };
+    }
+    return {
+      replyKey: 'assistant:replies.insuranceFound',
+      replyParams: { count: matches.length || facilities.length, provider: context.insuranceProvider, service: context.serviceQuery ? ` for "${context.serviceQuery}"` : '' },
+      spokenKey: facilities.length ? 'assistant:spoken.facilitiesInsurance' : 'assistant:spoken.general',
+      spokenParams: { count: facilities.length || matches.length, name: facilities[0]?.facilityName || context.insuranceProvider },
+    };
+  }
+  if (intent === 'find_facility' || intent === 'book_appointment') {
+    if (!facilities.length) return { replyKey: 'assistant:replies.facilitiesNone', spokenKey: 'assistant:spoken.none' };
+    const confirmation = intent === 'book_appointment'
+      ? { tool: 'start_appointment_request', payload: { facilityId: facilities[0]._id, facility: facilities[0].facilityName } }
+      : undefined;
+    return {
+      replyKey: 'assistant:replies.facilitiesFound',
+      replyParams: {
+        count: Number(results.total || facilities.length),
+        names: facilities.slice(0, 3).map((item) => item.facilityName).filter(Boolean).join(', '),
+        service: context.serviceQuery ? ` for "${context.serviceQuery}"` : '',
+        place: context.location ? ` in ${context.location}` : '',
+        provider: context.insuranceProvider ? ` linked with ${context.insuranceProvider}` : '',
+      },
+      spokenKey: context.insuranceProvider ? 'assistant:spoken.facilitiesInsurance' : 'assistant:spoken.facilities',
+      spokenParams: { count: Number(results.total || facilities.length), name: facilities[0].facilityName },
+      confirmation,
+    };
+  }
+  if (matchesIntent(message, 'track')) {
+    return { replyKey: 'assistant:replies.general', spokenKey: 'assistant:spoken.track' };
+  }
+  return { replyKey: 'assistant:replies.general', spokenKey: 'assistant:spoken.general' };
+}
 
 export const aiNavigatorService = {
   async chat(input: NavigatorChatInput, actor?: AuthUserPayload) {
@@ -44,12 +128,15 @@ export const aiNavigatorService = {
       });
     }
 
-    // Save user message
-    await aiConversationRepo.addMessage({
-      conversationId: conversation._id as Types.ObjectId,
-      sender: 'user',
-      message: input.message,
-    });
+    const persist = input.origin !== 'voice' || input.saveTranscript !== false;
+
+    if (persist) {
+      await aiConversationRepo.addMessage({
+        conversationId: conversation._id as Types.ObjectId,
+        sender: 'user',
+        message: input.message,
+      });
+    }
 
     // 2. Load saved user preferences (location + primary insurance) if authenticated
     let savedInsuranceName: string | undefined;
@@ -76,7 +163,7 @@ export const aiNavigatorService = {
     );
 
     // 4. Emergency guardrail (Part 11.3)
-    if (classification.isUrgentOrEmergency || classification.intent === 'urgent_symptoms') {
+    if (isEmergencyText(input.message) || classification.isUrgentOrEmergency || classification.intent === 'urgent_symptoms') {
       const updatedContext: INavigatorContext = {
         ...prevCtx,
         lastIntent: 'urgent_symptoms',
@@ -88,8 +175,9 @@ export const aiNavigatorService = {
         city: classification.location ?? prevCtx.location ?? savedCity ?? 'Kigali',
         lat: input.lat,
         lng: input.lng,
-        limit: 3,
+        limit: 8,
       });
+      const hospitals = [...emergencyFacilities.items].sort((left, right) => Number(right.is24Hours) - Number(left.is24Hours));
 
       const suggestedActions = [
         {
@@ -106,7 +194,7 @@ export const aiNavigatorService = {
         intent: 'urgent_symptoms',
         structuredResults: {
           urgentWarning: true,
-          nearbyHospitals: emergencyFacilities.items,
+          nearbyHospitals: hospitals.slice(0, 3),
         },
         suggestedActions,
       });
@@ -116,6 +204,9 @@ export const aiNavigatorService = {
         sessionToken: conversation.sessionToken,
         intent: 'urgent_symptoms' as NavigatorIntent,
         reply: assistantMsg.message,
+        replyKey: 'legal:emergency',
+        spokenKey: 'legal:emergencySpoken',
+        emergency: true,
         context: updatedContext,
         structuredResults: assistantMsg.structuredResults,
         suggestedActions,
@@ -156,6 +247,18 @@ export const aiNavigatorService = {
       ];
       fallbackReply =
         'You can upload your laboratory report (PDF or photo) in the AI Medical Report Scanner. MobiCare will extract test values, compare them strictly against the reference ranges printed on your report, explain terminology in plain language, and prepare questions to discuss with a qualified healthcare professional.';
+    } else if (classification.intent === 'treatment_advice') {
+      structuredResults = {
+        module: 'medicine_discovery',
+        safetyNotice:
+          'MobiCare cannot advise on treatment, compare how well medicines work, or suggest a substitute.',
+      };
+      suggestedActions = [
+        { type: 'open_medicine_discovery', label: 'Find a pharmacy', payload: { q: '' } },
+        { type: 'navigate_facilities', label: 'Find a clinic', payload: { facilityType: 'clinic' } },
+      ];
+      fallbackReply =
+        'MobiCare can’t advise on treatment or choose a medicine for you. A pharmacist or doctor can. If you already have a medicine name, you can look up which pharmacies list it.';
     } else if (classification.intent === 'find_medicine') {
       const medSearch = await pharmacyService.searchMedicines({
         q: nextContext.medicineQuery,
@@ -344,36 +447,48 @@ export const aiNavigatorService = {
         'I can help you find healthcare facilities or laboratories, check insurance compatibility, compare reported medicine prices at participating pharmacies, request appointments, or explain a laboratory report in plain language. What healthcare service are you looking for today?';
     }
 
-    // 7. Optionally enhance reply wording with Claude grounded strictly in verified DB payload
-    const aiSummary = await llmService.summarizeGroundedResults({
-      userMessage: input.message,
-      intent: classification.intent,
-      verifiedDataSummary: structuredResults,
-      missingSlotPrompt,
-    });
+    const skipModel = classification.intent === 'treatment_advice';
+    const aiSummary = skipModel
+      ? ''
+      : await llmService.summarizeGroundedResults({
+          userMessage: input.message,
+          intent: classification.intent,
+          verifiedDataSummary: structuredResults,
+          missingSlotPrompt,
+          language: input.language,
+        });
 
+    const grounded = replyBundle(classification.intent, nextContext, structuredResults, input.message);
     const finalReply = aiSummary || fallbackReply;
 
-    // 8. Persist updated conversation state & assistant message
     await aiConversationRepo.updateContext(conversation._id as Types.ObjectId, nextContext);
-    const assistantMsg = await aiConversationRepo.addMessage({
-      conversationId: conversation._id as Types.ObjectId,
-      sender: 'assistant',
-      message: finalReply,
-      intent: classification.intent,
-      structuredResults,
-      suggestedActions,
-    });
+    if (persist) {
+      await aiConversationRepo.addMessage({
+        conversationId: conversation._id as Types.ObjectId,
+        sender: 'assistant',
+        message: finalReply,
+        intent: classification.intent,
+        structuredResults,
+        suggestedActions,
+      });
+    }
 
     return {
       conversationId: conversation._id.toString(),
       sessionToken: conversation.sessionToken,
       intent: classification.intent,
-      reply: assistantMsg.message,
+      reply: finalReply,
+      replyKey: aiSummary ? undefined : grounded.replyKey,
+      replyParams: grounded.replyParams,
+      spokenKey: grounded.spokenKey,
+      spokenParams: grounded.spokenParams,
+      confirmation: grounded.confirmation,
+      emergency: false,
+      language: input.language || 'en',
       context: nextContext,
       structuredResults,
       suggestedActions,
-      aiMode: llmService.isAiConfigured() ? 'claude' : 'deterministic_fallback',
+      aiMode: aiSummary ? 'claude' : 'deterministic_fallback',
     };
   },
 

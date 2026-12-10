@@ -48,6 +48,12 @@ export function createApp() {
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
+  app.use((req, _res, next) => {
+    const code = String(req.headers['accept-language'] || 'en').slice(0, 2).toLowerCase();
+    req.lang = code === 'fr' || code === 'rw' ? code : 'en';
+    next();
+  });
+
   app.get('/', (_req, res) => {
     res.json({
       success: true,

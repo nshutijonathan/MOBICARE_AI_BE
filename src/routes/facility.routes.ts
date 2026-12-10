@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requireRoles } from '../middleware/auth.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { facilityService, insuranceService } from '../services';
+import { contentTranslationService } from '../services/contentTranslation.service';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/response';
 
@@ -94,6 +95,7 @@ router.get(
   validate({ query: searchFacilitiesQuerySchema }),
   asyncHandler(async (req, res) => {
     const result = await facilityService.searchFacilities(req.query as any);
+    result.items = await contentTranslationService.localize(result.items, req.lang || 'en');
     sendSuccess(res, result);
   })
 );
@@ -103,7 +105,10 @@ router.get(
   asyncHandler(async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
     const category = typeof req.query.category === 'string' ? req.query.category : undefined;
-    const services = await facilityService.listServices(q, category);
+    const services = await contentTranslationService.localize(
+      await facilityService.listServices(q, category),
+      req.lang || 'en'
+    );
     sendSuccess(res, { services });
   })
 );
@@ -111,7 +116,10 @@ router.get(
 router.get(
   '/:id',
   asyncHandler(async (req, res) => {
-    const details = await facilityService.getFacilityDetails(req.params.id);
+    const details = await contentTranslationService.localize(
+      await facilityService.getFacilityDetails(req.params.id),
+      req.lang || 'en'
+    );
     sendSuccess(res, details);
   })
 );

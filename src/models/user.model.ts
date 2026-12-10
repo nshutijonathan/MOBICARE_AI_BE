@@ -22,6 +22,7 @@ export interface IUser extends Document {
   managedPharmacyId?: Types.ObjectId;
   privacyConsent: {
     medicalReportProcessing: boolean;
+    saveVoiceTranscripts?: boolean;
     consentUpdatedAt?: Date;
   };
   isEmailVerified: boolean;
@@ -45,7 +46,7 @@ const userSchema = new Schema<IUser>(
     phone: { type: String, trim: true },
     role: {
       type: String,
-      enum: ['patient', 'facility_admin', 'pharmacy_admin', 'admin'],
+      enum: ['patient', 'facility_admin', 'pharmacy_admin', 'rider', 'admin'],
       default: 'patient',
       index: true,
     },
@@ -68,6 +69,7 @@ const userSchema = new Schema<IUser>(
     managedPharmacyId: { type: Schema.Types.ObjectId, ref: 'Pharmacy' },
     privacyConsent: {
       medicalReportProcessing: { type: Boolean, default: false },
+      saveVoiceTranscripts: { type: Boolean, default: false },
       consentUpdatedAt: { type: Date },
     },
     isEmailVerified: { type: Boolean, default: false },

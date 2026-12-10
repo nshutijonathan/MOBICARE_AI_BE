@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { env } from '../config/env';
+import { isEmergencyText, matchesIntent } from '../config/intentKeywords';
 import { INavigatorContext, NavigatorIntent } from '../models';
 
 export const navigatorClassificationSchema = z.object({
@@ -11,6 +12,7 @@ export const navigatorClassificationSchema = z.object({
     'understand_report',
     'book_appointment',
     'general_info',
+    'treatment_advice',
     'urgent_symptoms',
   ]),
   isUrgentOrEmergency: z.boolean().default(false),
@@ -112,23 +114,37 @@ function heuristicClassify(
 ): NavigatorClassification {
   const lower = message.toLowerCase();
 
-  if (URGENT_KEYWORDS.some((kw) => lower.includes(kw))) {
+  if (isEmergencyText(lower) || URGENT_KEYWORDS.some((kw) => lower.includes(kw))) {
     return {
       intent: 'urgent_symptoms',
       isUrgentOrEmergency: true,
     };
   }
 
+  if (
+    matchesIntent(lower, 'treatment') ||
+    /(what should i take|what medicine should|which medicine should|recommend a (medicine|drug)|what do i take|can i take|substitute|instead of|better than|what'?s good for)/i.test(
+      lower
+    )
+  ) {
+    return {
+      intent: 'treatment_advice',
+      isUrgentOrEmergency: false,
+      medicineQuery: null,
+      missingInfoQuestion: null,
+    };
+  }
+
   let intent: NavigatorIntent = previousContext.lastIntent ?? 'find_facility';
-  if (/(lab report|test result|scan.*report|understand.*report|pdf|blood result)/i.test(lower)) {
+  if (matchesIntent(lower, 'report') || /(lab report|test result|scan.*report|understand.*report|pdf|blood result)/i.test(lower)) {
     intent = 'understand_report';
-  } else if (/(pharmacy|medicine|medication|drug|prescription|amoxicillin|paracetamol|metformin|ibuprofen|deliver)/i.test(lower)) {
+  } else if (matchesIntent(lower, 'medicine') || /(pharmacy|medicine|medication|drug|prescription|amoxicillin|paracetamol|metformin|ibuprofen|deliver)/i.test(lower)) {
     intent = 'find_medicine';
-  } else if (/(book|appointment|schedule|reserve)/i.test(lower)) {
+  } else if (matchesIntent(lower, 'appointment') || /(book|appointment|schedule|reserve)/i.test(lower)) {
     intent = 'book_appointment';
-  } else if (/(insurance|rssb|mutuelle|radiant|sanlam|britam|mmi|accept.*my|cover)/i.test(lower)) {
+  } else if (matchesIntent(lower, 'insurance') || /(insurance|rssb|mutuelle|radiant|sanlam|britam|mmi|accept.*my|cover)/i.test(lower)) {
     intent = 'check_insurance';
-  } else if (/(hospital|clinic|lab|laboratory|doctor|blood test|x-ray|ultrasound|maternity|dental|consultation|near me|affordable)/i.test(lower)) {
+  } else if (matchesIntent(lower, 'hospital') || matchesIntent(lower, 'clinic') || matchesIntent(lower, 'laboratory') || matchesIntent(lower, 'doctor') || matchesIntent(lower, 'bloodTest') || matchesIntent(lower, 'nearMe') || /(hospital|clinic|lab|laboratory|doctor|blood test|x-ray|ultrasound|maternity|dental|consultation|near me|affordable)/i.test(lower)) {
     intent = 'find_facility';
   } else if (!previousContext.lastIntent) {
     intent = 'general_info';
@@ -136,10 +152,10 @@ function heuristicClassify(
 
   // Extract facilityType
   let facilityType: NavigatorClassification['facilityType'] = null;
-  if (/\blaborator(y|ies)\b|\blab\b/i.test(lower)) facilityType = 'laboratory';
-  else if (/\bpharmac(y|ies)\b/i.test(lower)) facilityType = 'pharmacy';
-  else if (/\bhospital\b/i.test(lower)) facilityType = 'hospital';
-  else if (/\bclinic\b/i.test(lower)) facilityType = 'clinic';
+  if (matchesIntent(lower, 'laboratory') || /\blaborator(y|ies)\b|\blab\b/i.test(lower)) facilityType = 'laboratory';
+  else if (matchesIntent(lower, 'pharmacy') || /\bpharmac(y|ies)\b/i.test(lower)) facilityType = 'pharmacy';
+  else if (matchesIntent(lower, 'hospital') || /\bhospital\b/i.test(lower)) facilityType = 'hospital';
+  else if (matchesIntent(lower, 'clinic') || /\bclinic\b/i.test(lower)) facilityType = 'clinic';
   else if (/\bmaternity\b/i.test(lower)) facilityType = 'maternity';
   else if (/\bspecialist\b/i.test(lower)) facilityType = 'specialist_center';
 
@@ -206,10 +222,22 @@ export const llmService = {
   ): Promise<NavigatorClassification> {
     // Safety-first deterministic urgent check before calling LLM
     const lower = message.toLowerCase();
-    if (URGENT_KEYWORDS.some((kw) => lower.includes(kw))) {
+    if (isEmergencyText(lower) || URGENT_KEYWORDS.some((kw) => lower.includes(kw))) {
       return {
         intent: 'urgent_symptoms',
         isUrgentOrEmergency: true,
+      };
+    }
+
+    if (
+      matchesIntent(lower, 'treatment') ||
+      /(what should i take|what medicine should|which medicine should|recommend a (medicine|drug)|what do i take|can i take|substitute|instead of|better than|what'?s good for)/i.test(
+        lower
+      )
+    ) {
+      return {
+        intent: 'treatment_advice',
+        isUrgentOrEmergency: false,
       };
     }
 
@@ -227,6 +255,7 @@ export const llmService = {
           'You are the intent classifier for MobiCare AI (Rwanda healthcare access navigator).',
           'Extract structured search parameters from the user message as strict JSON only.',
           'NEVER invent hospital names, prices, stock, or coverage.',
+          'If the user asks what they should take, which medicine is better, or for a substitute, set intent="treatment_advice". Do not name a recommended medicine.',
           'Set isUrgentOrEmergency=true and intent="urgent_symptoms" if the user reports emergency or potentially life-threatening symptoms.',
           'Output JSON matching: { intent, isUrgentOrEmergency, serviceQuery, facilityType, location, insuranceProvider, medicineQuery, missingInfoQuestion }.',
         ].join(' '),
@@ -264,6 +293,7 @@ export const llmService = {
     intent: NavigatorIntent;
     verifiedDataSummary: unknown;
     missingSlotPrompt?: string | null;
+    language?: 'en' | 'fr' | 'rw';
   }): Promise<string> {
     const client = getClient();
     if (!client) {
@@ -282,6 +312,9 @@ export const llmService = {
           'NEVER diagnose diseases or prescribe treatments.',
           'Clearly mention if listings are marked as fictional Fixathon demo data and remind users to confirm insurance eligibility or availability directly with the facility.',
           'Keep your response concise, plain-language, and structured for mobile readability.',
+          `Reply only in ${params.language === 'fr' ? 'French' : params.language === 'rw' ? 'Kinyarwanda' : 'English'}.`,
+          'Do not write a diagnosis, a recommended medicine, a disclaimer, or emergency instructions. The app adds those from reviewed text.',
+          'The first sentence must be a short spoken summary.',
         ].join(' '),
         messages: [
           {

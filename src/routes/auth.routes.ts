@@ -21,6 +21,12 @@ const registerSchema = z.object({
       address: z.string().max(200).optional(),
     })
     .optional(),
+  privacyConsent: z
+    .object({
+      medicalReportProcessing: z.boolean().optional(),
+      saveVoiceTranscripts: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 const loginSchema = z.object({
